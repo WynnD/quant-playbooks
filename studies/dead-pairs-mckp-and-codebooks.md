@@ -2,10 +2,15 @@
 
 Empirical quantization findings distilled from Keith Dawson's public studies (`keithdawson/nemochonk-nano-exl3-study`, `keithdawson/ergo-tiered-exl3-study`, `keithdawson/ergo-calibration`) and independently verified against local `mrfakename/NemoChonk-Nano-95B-A7B-Preview-HF` weights.
 
+## TL;DR — Three Orthogonal Levers
+1. **Zeroed / dead neurons (lossless, zero kernel changes):** NemoChonk models contain large populations of exact-zero `w2` neurons — **even higher as a percentage in NemoChonk Flash than in Nano** — paired with tiny nonzero `w1` rows that stock ExLlamaV3 `regularize()` amplifies pre-Hadamard.
+2. **Domain weighting & per-expert bit allocation/pruning:** Weight experts by what you actually want to retain (in the lineage of the GLM 5.2 TR3 TP=4 coding-retention builds) to shed low-priority domains/languages and concentrate bits on coding/agentic/STEM experts.
+3. **CPTC codebook (`https://arxiv.org/abs/2611.22019`):** Originally applied in DeepSeek 4.1 TP=2 quantization; beats `mul1` across `K=2..5`, though it requires custom serving kernels.
+
 ## 1. P0 Lossless Dead-Pair Pre-Hadamard Zeroing (Verified on NemoChonk-Nano-95B)
 
 ### Root Cause
-In ungated clamped-ReLU^2 MoE experts (`y = W2 @ clamp(relu(W1 @ x)^2)`), any column `j` of `W2` whose weights are identically `±0.0` contributes mathematically `0.0` to the expert output regardless of row `j` of `W1`.
+In ungated clamped-ReLU^2 MoE experts (`y = W2 @ clamp(relu(W1 @ x)^2)`), any column `j` of `W2` whose weights are identically `±0.0` contributes mathematically `0.0` to the expert output regardless of row `j` of `W1`. This phenomenon spans the NemoChonk family — Keith Dawson reports **an even higher percentage of zeroed neurons in NemoChonk Flash than in Nano**.
 - **Independent local teacher audit (`L03`):** `379,214 / 2,097,152` (`18.08%`) of `w2` columns are exact `±0.0` (`e287` reaches `3,250 / 4,096` = `79.35%`), and **`0 / 379,214`** paired `w1` rows are exact zero (`1,272,835 / 58,720,256` = `2.168%` across all 28 MoE layers; `L07` `9.9%`, `L05` `8.9%`, `L10` `6.5%`, `L04` `6.0%`; `L23–L37` median `0%`).
 - **Amplification bug in stock `exllamav3` `regularize()`:** `out_channel_scales` only skips rows with `abs < 1e-30`, so tiny `~4e-3` leftover weights in dead `w1` rows get amplified **`~200–4,400x`** to unit RMS right before blockwise Hadamard `H_128`. The Hadamard transform then smears amplified junk across all 4,096 live neurons, crushing `g_scale` (`0.775 -> 0.508`).
 - **Active on real traffic:** Across 471K native Tekken tokens, `L03` traffic-weighted dead share is `16.07%` and tool-call span dead share is `17.81%`.
