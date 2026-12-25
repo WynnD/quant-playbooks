@@ -61,5 +61,6 @@ End-to-end serving benchmarks must use **unpinned default sampling** (never `tem
 ## 5. Empirical Reference Corpus
 
 Detailed model receipts, ablations, and gotchas live in `studies/` alongside this playbook:
+- `studies/two-week-lessons-learned.md` — Consolidated two-week sub-2-bit MoE PTQ/QAD/deployment retrospective (KLD methodology, cross-model DeepSeek rollout retokenization, V1->V6 progression + V5 RTX 3090 GPQA/Estonia/LAVD receipts, QFN breakthroughs, throughput engineering `400 -> 1,000+ tok/s`, and 24 GiB runtime lessons).
 - `studies/nemochonk-nano-v5-v6.md` — NemoChonk-Nano-95B V5 (`1.78 bpw`) -> V6 (`1.66 bpw` MCKP + BF16-backbone QAD + `5/5` dense re-quant: `0.03012` 8K Asst KLD, `-15.0%` vs V5, `81.25%` `high_H` Top-1, `+0.00126` 5/5 delta, `21.04 GiB` TP1 3090 trunk) and operational gotchas.
-- `studies/dead-pairs-mckp-and-codebooks.md` — Verified NemoChonk-Nano dead-pair pre-Hadamard zeroing (`+3.75–4.95 dB` lossless), Ergo layer x orientation sensitivity flip (`0.12x -> 1.94x`), neutral vs domain-tiered MCKP tradeoffs, and `CPTC-E2M5` vs `mul1` benchmarks & serving caveats.
+- `studies/dead-pairs-mckp-and-codebooks.md` — Verified NemoChonk-Nano dead-pair pre-Hadamard zeroing (`+3.75–4.95 dB` lossless; Flash has an even higher dead-neuron share), Ergo layer x orientation sensitivity flip (`0.12x -> 1.94x`), GLM 5.2 TR3-style domain-weighted per-expert allocation (`general` vs `code/agentic` two-track builds), and DS 4.1 TP=2 `CPTC-E2M5` (`arXiv:2611.22019`) vs `mul1` benchmarks & serving caveats.

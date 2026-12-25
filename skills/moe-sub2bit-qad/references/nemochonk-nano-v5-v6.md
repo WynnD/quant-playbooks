@@ -1,0 +1,47 @@
+# NemoChonk-Nano-95B Empirical Quantization & QAD Receipts (V5 -> V6)
+
+Verified end-to-end measurements on `mistralai/NemoChonk-Nano-95B-A7B-Preview` (`mrfakename/NemoChonk-Nano-95B-A7B-Preview-HF` MXFP4 teacher, 95.2B total / 6.7B active, 40 fused blocks: 32 GDP + 8 DSA Sparse MQA, 28 MoE layers x 512 experts = 14,336 routed experts, 4 dense FFN layers, 3-stream Wide Residual, MTP-3) targeting TP1 single-RTX 3090 (24 GiB SM86) with 1M native context.
+
+## 1. Architecture & Measured Numerical Properties
+
+- **Parameter split:** 90.19B routed MoE (`94.75%`), 3.39B dense backbone (`3.56%`, 312 linears), 0.805B `lm_head`, 0.805B `embed_tokens`.
+- **EXL3 `suh` / `svh` scale asymmetry:** Measured `svh/suh` RMS ratio on real NemoChonk EXL3 weights is **`40.9–61.4x`** (`w1` `46.7x`, `w2` `40.9x`); live QAD Step 1–3 gradient norm ratio was **`58.5x`** (`suh = 2.60`, `svh = 0.044`). Separate LR/clip groups (`suh = 1e-5`, `svh = 2e-4`, per-family `clip = 0.5`) plus row-masked FP32 sparse AdamW and blockwise FP8 E5M2 on `sqrt(v)` eliminated non-finite skips (`0/316` skips).
+- **Routing skew (20.97M real tokens, 5.87B total expert hits across 28 MoE layers):** Per-layer `max/min` expert probability mass ratio had median **`1,802x`** (min `325x`), with **5 completely dead (zero-hit) experts** out of 14,336.
+- **Exact MXFP4 weight energy:** Dequantizing `experts_w*_weight` (E2M1) + `experts_w*_scale` (UE8M0) matched `modeling_nemochonk.dequantize_mxfp4` to `max_rel_err = 1.92e-16` across all 14,336 experts.
+
+## 2. V6 TP1 RTX 3090 Recipe & Memory Budget
+
+- **Checkpoint:** `WynnD/NemoChonk-Nano-95B-A7B-Preview-exl3-1.66bpw-QAD` (SHA `0c830a43c1e2421c1d6180cb640e5260a3d45698`).
+- **MCKP bit allocation (`achieved_bpw = 1.659999`, objective `prob_mass^0.75 * ||W||_F^2`, `L3`/`L37` floor `>= 1.75`):**
+  - `1.25 bpw` (`w1=1.0, w2=1.5`): `3,065` experts (`21.38%`)
+  - `1.50 bpw` (`w1=1.5, w2=1.5`): `4,854` experts (`33.86%`)
+  - `1.75 bpw` (`w1=1.5, w2=2.0`): `594` experts (`4.14%`)
+  - `2.00 bpw` (`w1=2.0, w2=2.0`): `5,823` experts (`40.62%`)
+  - Boundary layer averages: `L3 = 1.866 bpw`, `L37 = 1.844 bpw`.
+- **PTQ calibration:** `256 x 4096` clean real multi-domain (`838,454` active tokens, `0` random vocab noise, `37,255` eval + GPQA shingles excluded); `exl3_ptq_guards(max_scale_ratio=8.0)` caught and rolled back `4` unstable `refit_scales_batch` updates across L3–L37.
+- **QAD schedule:** 1.00 exact clean epoch (`10,112 / 10,119` chunks = `20.97M` real tokens, `316` steps = `96` Wave-1 routed+backbone + `220` Wave-2 + routers unfrozen with `rtr16` router margin KL `w_router=0.02, tau=0.25`, `BS=2 x GA=8 x 2 GPUs = 32 samples/step`, `0` skipped steps, `5h 10m` on 2x RTX PRO 6000).
+- **Post-QAD serving re-quant:** `64`-seq FP64 Hessians on 313 BF16 dense + `lm_head` linears -> `5.0/5.0 bpw` EXL3 `mul1` (`mean_proxy_err = 0.000202`, `127.6s`, keeping `decay_proj`, `beta_proj`, `A_log`, `dt_bias`, DSA indexers, routers, norms, wide-residual in lossless BF16/FP32).
+- **Exact TP1 3090 VRAM trunk:** **`21.036 GiB`** (`17.690` routed 1.66 MCKP + `1.934` dense 5.0 + `0.469` `lm_head` 5.0 + `0.809` MTP-3 2.0 + `0.135` lossless), leaving `2.96 GiB` for Flare KV/runtime, plus `1.500 GiB` lossless BF16 `embed_tokens` in pinned `mapped_host` RAM (`0.00 GiB` VRAM) and `1.190 GiB` 6.0-bpw Pixtral vision.
+
+## 3. Head-to-Head 8K FP64 OOD KLD Results (IEEE-754 FP64, `allow_tf32=False`, FP32 `lm_head`, `dsa_topk=2048` active)
+
+| Candidate | 8K All KLD | `p90` | `p99` | `p99.9` | 8K Asst KLD (Eq / Wtd) | Asst Top-1 | `high_H` KLD | `high_H` Top-1 | `[THINK]` | Answer |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `V5-Overnight-QAD` (`1.78 bpw`, `20.89 GiB`) | `0.12220` | `0.2351` | `2.0621` | `5.3111` | `0.03543` / `0.03473` | `93.98%` | `0.10363` | `78.58%` | `0.03611` | `0.01330` |
+| `V6-PTQ-MCKP` (`1.66 bpw`, pre-QAD) | `0.15021` | `0.2359` | `2.8538` | `9.4540` | `0.04681` / `0.04614` | `93.30%` | `0.12983` | `76.99%` | `0.04774` | `0.01682` |
+| `V6-QAD-BF16BB` (pre-requant) | `0.09903` | `0.1730` | `1.8072` | `5.0628` | `0.02886` / `0.02823` | `94.80%` | `0.08232` | `81.57%` | `0.02945` | `0.01152` |
+| `V6-QAD-Serving-5b` (`1.66 MCKP + 5/5`) | **`0.10138`** (`-17.0%`) | **`0.1789`** | **`1.8243`** | **`5.2071`** | **`0.03012`** / `0.02948` (`-15.0%`) | **`94.68%`** (`+0.70%`) | **`0.08611`** (`-16.9%`) | **`81.25%`** (`+2.67%`) | **`0.03074`** | **`0.01166`** |
+
+Per-domain 8K deltas (`V6-QAD-Serving-5b` vs `V5-Overnight-QAD`):
+- `code` Asst KLD: `0.02534 -> 0.01964` (`-22.5%`)
+- `reasoning` Asst KLD: `0.02533 -> 0.02127` (`-16.0%`)
+- `ds_rollouts` Asst KLD: `0.05562 -> 0.04946` (`-11.1%`)
+- `prose` All KLD: `0.16823 -> 0.12314` (`-26.8%`)
+- Post-QAD `5.0/5.0` dense + `lm_head` delta: **`+0.00126 nats`** (`0.02886 -> 0.03012`), confirming QFN's `+0.0011..0.0019` empirical law.
+
+## 4. Operational Lessons & Gotchas Learned
+
+- **4K vs 8K comparison trap:** Early assistant tokens (`0–1k`: `0.086`, `1k–2k`: `0.055`) have much higher entropy than deep continuations (`4k–8k`: `0.028`). Always compare live 4K training evals (`V5 = 0.04595` on exact `0–4K` tokens) against 4K baselines, never against 8K headlines (`0.03594`).
+- **DDP host RAM budgeting:** Streaming eval shards (`~8 GiB` peak vs `64 GiB` eager), bounding train LRU (`max_cached_shards=16`), and running `optimizer.zero_grad(set_to_none=True)` before eval dropped host RAM from `>80 GiB` to `27 GiB` on 122 GiB hosts.
+- **Post-QAD requant VRAM leak:** Always `del targets, student, h_map` and call `gc.collect()` *before* `torch.cuda.empty_cache()` prior to post-export 8K eval, or strong refs in `targets` retain `~6.8 GiB` of BF16 `nn.Linear` modules on GPU.
+- **Router hook parity on NemoChonk:** `modeling_nemochonk.py` computes router logits via `F.linear(x_sc.float(), self.gate.weight.float())` rather than `self.gate(x_sc)`; hook `shortcut_moe_pre_norm` when capturing live router statistics.
