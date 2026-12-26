@@ -86,7 +86,11 @@ All numbers below are from IEEE-754 FP64 evaluations (`allow_tf32=False`, FP32 `
   - **Estonia (`~136K` ctx, 30 runs):** **`30/30` (`100.0%` PASS)**
   - **LAVD (`48K`-char ledger, 10 runs):** **`10/10` (`100.0%` EXACT)**
   - **Throughput:** **`194.7 tok/s`** decode (`C=1`, MTP-3 `2.98` tok/round), **`2,616–2,770 tok/s`** cold PP through `128K`, `23.46 / 24.00 GiB` VRAM.
-- **`V6-QAD-Serving-5b` (`1.66 bpw` MCKP):** Live RTX 3090 Flare `ga102-tp1` export & benchmark suite pending (checkpoint staged; standalone SM8x `mistral5` EXL3 kernel suite `55/55` verified on RTX 3090, including `K=1` 1-bit MUL1 for `1.25 bpw` MCKP experts).
+- **`V6-QAD-Serving-5b` (`1.66 bpw` MCKP, via `hyperflare-ampere-ada-recipes#6`):**
+  - **Estonia (`~136K` ctx, 30 runs):** **`30/30` (`100.0%` PASS)** (avg `1,496` tok vs V5 `1,740`, `0.067s` cached TTFT)
+  - **LAVD (`48K`-char ledger, 10 runs):** **`10/10` (`100.0%` EXACT)** (avg `15,513` tok vs V5 `15,768`, `109.8 tok/s` gen)
+  - **GPQA Diamond (`198/198`):** **`86.87%` (`172/198`)** (Bio `68.4%`, Chem `86.0%`, Phys `91.9%`; avg `7,728` tok `-10.0%`, `p99` `64,817` `-33.5%`; paired McNemar `p=0.0768` vs V5 `180/198` — rare-expert `1.25 bpw` tail trade-off to address via P0 dead-pair zeroing in V7)
+  - **Footprint & Throughput:** `21.68 GiB` GPU (`-0.46 GiB` vs V5) + `1.50 GiB` mapped host BF16 embeddings, **`188,416` pure-VRAM KV tokens** + `811,584` host-RAM KV (`1M` total), **`144.3 tok/s`** warm decode (`C=1`, MTP-3), **`2,080–2,272 tok/s`** cold PP through `145.6K`.
 
 ---
 

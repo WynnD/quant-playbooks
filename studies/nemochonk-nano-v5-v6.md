@@ -45,3 +45,14 @@ Per-domain 8K deltas (`V6-QAD-Serving-5b` vs `V5-Overnight-QAD`):
 - **DDP host RAM budgeting:** Streaming eval shards (`~8 GiB` peak vs `64 GiB` eager), bounding train LRU (`max_cached_shards=16`), and running `optimizer.zero_grad(set_to_none=True)` before eval dropped host RAM from `>80 GiB` to `27 GiB` on 122 GiB hosts.
 - **Post-QAD requant VRAM leak:** Always `del targets, student, h_map` and call `gc.collect()` *before* `torch.cuda.empty_cache()` prior to post-export 8K eval, or strong refs in `targets` retain `~6.8 GiB` of BF16 `nn.Linear` modules on GPU.
 - **Router hook parity on NemoChonk:** `modeling_nemochonk.py` computes router logits via `F.linear(x_sc.float(), self.gate.weight.float())` rather than `self.gate(x_sc)`; hook `shortcut_moe_pre_norm` when capturing live router statistics.
+
+## 5. Live Single-RTX 3090 (`ga102-tp1`, 24 GiB) Flare Serving & Downstream Benchmarks
+
+Exported and served via `local-inference-lab/hyperflare-ampere-ada-recipes#6` (`--max-concurrency 2 --prefill-chunk-size 1024 --mtp-draft-tokens 3`, `--kv-cache-extend 1M`):
+- **Core footprint:** `21.68 GiB` GPU VRAM (`-0.46 GiB` vs V5's `22.14 GiB`) + `1.50 GiB` mapped host BF16 embeddings (`19` CUDA graphs, `26.00 MiB` graph pool, `24.0s` startup).
+- **Live KV capacity:** `188,416` pure-VRAM KV tokens + `811,584` host-RAM KV tokens (`1,000,000` total; `23.46 / 24.00 GiB` live `nvidia-smi`).
+- **Throughput:** `144.3 tok/s` warm decode (`C=1`, MTP-3); `2,080.0 / 2,243.7 / 2,271.7 / 2,251.3 / 2,137.5 tok/s` cold PP at `4.6K / 18.2K / 36.4K / 72.8K / 145.6K` prompt tokens.
+- **Estonia (`~136K` 6-hop chain, 30 runs, `C=2`):** **`30/30` (`100.0%` PASS)** — avg `1,496` tok (vs V5 `1,740`, `-14.0%`), `0.067s` cached TTFT, `94.8 tok/s` gen.
+- **LAVD (`48K`-char ledger, 10 runs, `C=2`):** **`10/10` (`100.0%` EXACT)** — avg `15,513` tok (vs V5 `15,768`), `109.8 tok/s` gen, `0` errors.
+- **GPQA Diamond (`198/198`, `C=2`):** **`172/198` (`86.87%`)** — Bio `68.4%` (`13/19`), Chem `86.0%` (`80/93`), Phys `91.9%` (`79/86`); avg `7,728` tok (vs V5 `8,583`, `-10.0%`), `p99` `64,817` (vs V5 `97,461`, `-33.5%`); paired McNemar `p = 0.0768` vs V5 (`180/198` `90.91%`, `both_ok=168`, `v5_only=12`, `v6_only=4`, `both_wrong=14`).
+- **Key MCKP cold-tail insight:** Traffic-weighted global MCKP (`1.25–2.00 bpw` at `1.66` avg) strongly improves general/code/reasoning 8K OOD KLD (`-15%` to `-27%`), `high_H` Top-1 (`+2.67%`), token efficiency (`-10%` to `-33%`), and VRAM headroom (`188K` pure-VRAM KV), while assigning `3,065` rare experts to `1.25 bpw` (`w1=1.0`) may slightly impact niche graduate factual recall (Bio/Chem). Combining P0 dead-pair pre-Hadamard zeroing (`+3.75–4.95 dB` lossless) with a `>= 1.50 bpw` floor on tail experts is the top candidate for V7.
